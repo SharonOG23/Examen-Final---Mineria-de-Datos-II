@@ -325,11 +325,16 @@ _FUNCIONES = {"Baseline": _baseline, "Naive estacional": _naive_estacional,
               "Rezagos (LightGBM)": _rezagos}
 
 
-@st.cache_data(show_spinner=False)
+
+@st.cache_data(show_spinner=False, hash_funcs={pd.Series: lambda s: pd.util.hash_pandas_object(s).values.tobytes()})
 def pronosticar(nombre, train, h):
-    """Ajusta el modelo con 'train' y pronostica h horas. Resultado guardado en caché."""
+    """Ajusta el modelo con la serie de entrenamiento y pronostica h horas."""
     valores, extra = _FUNCIONES[nombre](train, h)
-    return pd.Series(np.asarray(valores, dtype=float), index=_indice_futuro(train, h)), extra
+    return pd.Series(
+        np.asarray(valores, dtype=float),
+        index=_indice_futuro(train, h)
+    ), extra
+
 
 
 def modelo_disponible(nombre):
