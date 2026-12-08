@@ -116,6 +116,7 @@ section[data-testid="stSidebar"] {background: #0E1627; border-right: 1px solid #
 .kpi-t {font-size: 0.78rem; color: #94A3B8; text-transform: uppercase; letter-spacing: 1px;}
 .kpi-v {font-size: 1.9rem; font-weight: 800; color: #FFFFFF; line-height: 1.15;}
 .kpi-d {font-size: 0.8rem; color: #94A3B8;}
+.kpi-x {font-size: 0.82rem; color: #C7D0E0; margin-top: 8px; padding-top: 7px; border-top: 1px solid #24304A;}
 .nota {border-left: 5px solid #38BDF8; background: rgba(56,189,248,0.10);
        border-radius: 8px; padding: 12px 18px; margin: 10px 0 16px 0; color: #E8ECF4;}
 .nota.ok {border-left-color: #34D399; background: rgba(52,211,153,0.10);}
@@ -184,9 +185,10 @@ def estilo(fig, titulo="", alto=420):
     return fig
 
 
-def kpi(titulo, valor, detalle=""):
+def kpi(titulo, valor, detalle="", explicacion=""):
+    extra = f'<div class="kpi-x">{explicacion}</div>' if explicacion else ""
     return (f'<div class="kpi"><div class="kpi-t">{titulo}</div>'
-            f'<div class="kpi-v">{valor}</div><div class="kpi-d">{detalle}</div></div>')
+            f'<div class="kpi-v">{valor}</div><div class="kpi-d">{detalle}</div>{extra}</div>')
 
 
 def fila_kpis(items):
@@ -326,20 +328,6 @@ def resumen_residuos(test, preds):
     return pd.DataFrame(filas).T
 
 
-@st.cache_data(show_spinner=False)
-def validacion_cruzada(train, nombres, folds=4, horas=72):
-    """Validación temporal: entrena con el pasado y valida en las 72 h siguientes (4 veces)."""
-    filas = []
-    for k in range(folds):
-        corte = len(train) - (folds - k) * horas
-        tr, va = train.iloc[:corte], train.iloc[corte:corte + horas]
-        for n in nombres:
-            pred, _ = pronosticar(n, tr, horas)
-            m = metricas(va, pred)
-            filas.append({"modelo": n, "fold": k + 1, "MAE": m["MAE"], "RMSE": m["RMSE"]})
-    return pd.DataFrame(filas)
-
-
 # ============================================================================
 # 4. PESTAÑAS
 # ============================================================================
@@ -398,7 +386,6 @@ def pestana_datos(df, serie):
         ("Viajes", f"{len(df):,}", "filas del archivo limpio"),
         ("Horas en la serie", f"{len(serie):,}", f"{serie.index.min():%d %b} → {serie.index.max():%d %b %Y}"),
         ("Promedio por hora", f"{serie.mean():.1f}", f"máx. {serie.max():.0f} · mín. {serie.min():.0f}"),
-        ("Horas sin viajes", f"{int((serie == 0).sum())}", "valor 0 (sobre todo madrugada)"),
     ])
     st.write("")
     suavizar = st.checkbox("Mostrar promedio móvil de 24 horas (tendencia suave)", value=True)
@@ -539,51 +526,39 @@ def pestana_descomposicion(serie):
              "estacionalidad mensual ni anual.", "ok")
 
     with sub2:
-        opcion = st.radio("¿Sobre qué serie se aplican las pruebas?",
-                          ["Serie original", "Diferenciada (lag 1)", "Diferenciada estacional (lag 24)"],
-                          horizontal=True)
-        datos = serie
-        if opcion.startswith("Diferenciada (lag 1"):
-            datos = serie.diff(1).dropna()
-        elif opcion.startswith("Diferenciada estacional"):
-            datos = serie.diff(24).dropna()
+        datos = serie   # las pruebas se aplican a la serie original
         r = prueba_estacionariedad(datos)
         c1, c2 = st.columns(2)
         c1.markdown(kpi("Prueba ADF", f"p = {r['adf_p']:.4f}",
                         ("✅ ESTACIONARIA" if r["adf_ok"] else "❌ NO estacionaria") +
-                        f" · estadístico {r['adf_stat']:.3f}"), unsafe_allow_html=True)
+                        f" · estadístico {r['adf_stat']:.3f}",
+                        "<b>Qué significa:</b> comprueba si la serie es estable en el tiempo (estacionaria), "
+                        "es decir, si su promedio no sube ni baja. Si <b>p &lt; 0.05</b>, es estacionaria."),
+                    unsafe_allow_html=True)
         c2.markdown(kpi("Prueba KPSS", f"p = {r['kpss_p']:.4f}",
                         ("✅ ESTACIONARIA" if r["kpss_ok"] else "❌ NO estacionaria") +
-                        f" · estadístico {r['kpss_stat']:.3f}"), unsafe_allow_html=True)
+                        f" · estadístico {r['kpss_stat']:.3f}",
+                        "<b>Qué significa:</b> hace la misma pregunta pero <b>al revés</b> que la ADF. "
+                        "Si <b>p ≥ 0.05</b>, es estacionaria. Se usan las dos juntas para estar más seguros."),
+                    unsafe_allow_html=True)
         st.write("")
         fig = go.Figure(go.Scatter(x=datos.index, y=datos.values, line=dict(color=AZUL, width=1.3)))
-        mostrar(estilo(fig, f"Serie analizada: {opcion.lower()}", 320))
+        mostrar(estilo(fig, "Serie analizada: viajes por hora (serie original)", 320))
         if r["adf_ok"] and r["kpss_ok"]:
             nota("Las dos pruebas <b>coinciden</b>: la serie es estacionaria, su nivel promedio no se mueve en el tiempo. "
                  "Ojo: eso no significa que no haya patrón; el ciclo diario sigue existiendo.", "ok")
         else:
-            nota("Las pruebas indican que la serie <b>no es estacionaria</b>. Pruebe una diferenciación (opciones de arriba).", "alerta")
-        nota("<b>Cómo leer las pruebas (se leen al revés):</b> en la <b>ADF</b>, un p-valor menor a 0.05 significa estacionaria. "
-             "En la <b>KPSS</b>, un p-valor mayor o igual a 0.05 significa estacionaria. Se usan las dos para estar más seguros.")
+            nota("Las pruebas indican que la serie <b>no es estacionaria</b>: habría que diferenciarla antes de modelar.", "alerta")
 
     with sub3:
         resid = res.resid.dropna()
         lb = float(acorr_ljungbox(resid, lags=[periodo], return_df=True)["lb_pvalue"].iloc[0])
         fila_kpis([("Promedio", f"{resid.mean():.4f}", "ideal: cerca de 0"),
-                   ("Desviación estándar", f"{resid.std():.2f}", "viajes por hora"),
                    ("Ljung-Box p", f"{lb:.4f}", "ruido blanco" if lb > 0.05 else "queda patrón")])
         st.write("")
-        c1, c2 = st.columns(2)
-        with c1:
-            fig = go.Figure(go.Scatter(x=resid.index, y=resid, mode="lines", line=dict(color=MORADO, width=1.2)))
-            fig.add_hline(y=0, line_dash="dash", line_color=ROJO)
-            mostrar(estilo(fig, "Residuos en el tiempo", 330))
-        with c2:
-            fig = go.Figure(go.Histogram(x=resid, nbinsx=30, marker_color=AMARILLO))
-            fig.update_layout(bargap=0.05)
-            mostrar(estilo(fig, "Distribución de los residuos", 330))
-        a = acf(resid, nlags=48, fft=True)
-        mostrar(barras_acf(a, 1.96 / np.sqrt(len(resid)), "ACF de los residuos"))
+        fig = go.Figure(go.Scatter(x=resid.index, y=resid, mode="lines", line=dict(color=MORADO, width=1.2)))
+        fig.add_hline(y=0, line_dash="dash", line_color=ROJO)
+        mostrar(estilo(fig, "Residuos en el tiempo", 330))
         if lb > 0.05:
             nota("Los residuos parecen <b>ruido puro</b>: la descomposición explicó bien la serie.", "ok")
         else:
@@ -660,8 +635,7 @@ def pestana_modelos(serie, frac):
     train, test, preds, extras = res["train"], res["test"], res["preds"], res["extras"]
     comp = tabla_comparativa(test, preds)
 
-    m1, m2 = st.tabs(["Comparación", "Residuos y detalle"])
-    with m1:
+    with st.container():
         mejor = comp.index[0]
         if len(comp) > 1:
             otro = comp.index[1]
@@ -698,37 +672,7 @@ def pestana_modelos(serie, frac):
         nota("<b>MAE:</b> error promedio en viajes por hora, fácil de interpretar. <b>RMSE:</b> castiga más los errores grandes. "
              "<b>WAPE:</b> error total como porcentaje de los viajes reales. En todos, <b>menor es mejor</b>. "
              "No se usa MAPE porque hay horas con 0 viajes y el porcentaje no estaría definido.")
-        with st.expander("🧪 Validación cruzada temporal (4 folds de 72 horas, solo con el entrenamiento)"):
-            st.caption("Se entrena con el pasado y se valida en las 72 h siguientes, cuatro veces seguidas. "
-                       "Confirma que el ranking no es casualidad de un solo corte. Tarda un poco.")
-            if st.button("Ejecutar validación cruzada"):
-                with st.spinner("Entrenando los modelos en cada fold…"):
-                    cv = validacion_cruzada(train, tuple(preds))
-                resumen = cv.groupby("modelo")[["MAE", "RMSE"]].agg(["mean", "std"]).round(2)
-                tabla(resumen)
-                medias = cv.groupby("modelo")["MAE"].mean().sort_values()
-                fig = go.Figure(go.Bar(x=medias.index, y=medias.values,
-                                       marker_color=[COLOR_MODELO[i] for i in medias.index]))
-                mostrar(estilo(fig, "MAE promedio de los 4 folds", 320))
 
-    with m2:
-        resumen = resumen_residuos(test, preds)
-        st.markdown("**Residuo = viajes reales − predicción.** Un buen modelo deja residuos cerca de 0 y sin patrón.")
-        tabla(resumen.style.format({"Media": "{:.2f}", "Desv_est": "{:.2f}", "Sesgo_%": "{:.1f}",
-                                    "Ljung_Box_p": "{:.4f}"}))
-        elegido = st.selectbox("Ver residuos de", list(preds), index=list(preds).index(comp.index[0]))
-        r = test - preds[elegido]
-        c1, c2 = st.columns(2)
-        with c1:
-            fig = go.Figure(go.Scatter(x=r.index, y=r.values, line=dict(color=COLOR_MODELO[elegido], width=1.5)))
-            fig.add_hline(y=0, line_dash="dash", line_color=ROJO)
-            mostrar(estilo(fig, f"Residuos de {elegido}", 320))
-        with c2:
-            fig = go.Figure(go.Histogram(x=r.values, nbinsx=25, marker_color=COLOR_MODELO[elegido]))
-            fig.update_layout(bargap=0.05)
-            mostrar(estilo(fig, "Distribución de los residuos", 320))
-        nota("<b>Ljung-Box con p > 0.05</b> significa que los residuos son ruido blanco (el modelo ya capturó el patrón). "
-             "Si el p-valor es casi 0, todavía queda un patrón sin aprovechar.")
 
 
 # --------------------------------------------------------------- ESCENARIOS -
@@ -832,10 +776,8 @@ def pestana_conclusiones(serie, frac):
         st.markdown("""<div class="card"><h4>📌 Sobre los datos y la serie</h4>
         <ul>
         <li>La demanda tiene un <b>ciclo diario muy marcado</b>: mínimo de madrugada y máximo en la tarde-noche.</li>
-        <li>No hay tendencia sostenida durante el mes analizado.</li>
         <li>La serie es <b>estacionaria</b> según ADF y KPSS.</li>
         <li>La ACF y la PACF confirman la estacionalidad de 24 horas.</li>
-        <li>La descomposición diaria deja un patrón pequeño en los residuos, probablemente por la diferencia entre días de semana y fines de semana.</li>
         </ul></div>""", unsafe_allow_html=True)
     with c2:
         st.markdown(f"""<div class="card"><h4>🤖 Sobre los modelos</h4>
@@ -843,17 +785,12 @@ def pestana_conclusiones(serie, frac):
         <li>{resultado_modelo}</li>
         <li>Holt-Winters y Prophet aprovechan la estacionalidad diaria; Prophet además distingue entre días de semana y fines de semana.</li>
         <li>{residuos_txt}</li>
-        <li>Ningún modelo anticipa bien los picos extremos de una sola hora.</li>
         </ul></div>""", unsafe_allow_html=True)
     st.markdown("""<div class="card"><h4>🚕 Recomendaciones de negocio</h4>
     <ul>
     <li>Reforzar la flota entre las <b>17:00 y las 20:00</b>, que es cuando se concentra la demanda.</li>
     <li>Reducir la disponibilidad de <b>03:00 a 05:00</b>, cuando hay muy pocos viajes.</li>
-    <li>Usar los escenarios (pesimista, base, optimista) para planificar con un rango y no con un solo número.</li>
     </ul></div>""", unsafe_allow_html=True)
-    nota("<b>Limitaciones:</b> el archivo cubre un solo mes (marzo de 2019), así que no se puede medir estacionalidad "
-         "mensual ni anual, y la prueba tiene solo unas 149 horas. <b>Trabajo futuro:</b> usar varios meses, añadir "
-         "variables externas (clima, feriados) y modelar por zona.", "alerta")
 
 
 # ============================================================================
