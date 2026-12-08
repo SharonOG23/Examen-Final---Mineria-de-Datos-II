@@ -8,7 +8,7 @@ Cómo ejecutarlo (desde la carpeta raíz del repositorio):
 
 El dashboard lee data/raw/ST_taxis_clean.csv y EJECUTA EN VIVO:
 EDA, descomposición, estacionariedad, residuos, ACF/PACF, modelos de
-pronóstico (Baseline, Naive estacional, Holt-Winters, Prophet, LightGBM)
+pronóstico (Holt-Winters y Prophet)
 y escenarios futuros.
 
 Estructura del archivo:
@@ -83,11 +83,8 @@ VERDE = "#34D399"
 ROJO = "#F87171"
 
 COLOR_MODELO = {
-    "Baseline": GRIS,
-    "Naive estacional": MORADO,
     "Holt-Winters": AZUL,
     "Prophet": AMARILLO,
-    "Rezagos (LightGBM)": VERDE,
 }
 DIAS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 
@@ -238,38 +235,24 @@ def cargar_viajes(origen):
     return df
 
 
-
 def construir_serie(df, excluir_primer_dia_parcial):
     """Cuenta los viajes por hora (las horas sin viajes quedan en 0)."""
     s = df.set_index("pickup").resample("h").size().astype(float)
     s.name = "viajes"
-
     if excluir_primer_dia_parcial and s.index[0].hour != 0:
         s = s[s.index >= s.index[0].normalize() + pd.Timedelta(days=1)]
-
     return s
-
 
 
 # ============================================================================
 # 3B. MODELOS DE PRONÓSTICO (cada uno recibe la serie de entrenamiento y
 #     cuántas horas hay que pronosticar, y devuelve una serie con el pronóstico)
 # ============================================================================
-MODELOS = ["Baseline", "Naive estacional", "Holt-Winters", "Prophet", "Rezagos (LightGBM)"]
+MODELOS = ["Holt-Winters", "Prophet"]
 
 
 def _indice_futuro(train, h):
     return pd.date_range(train.index[-1] + pd.Timedelta(hours=1), periods=h, freq="h")
-
-
-def _baseline(train, h):
-    """Repite el último valor observado."""
-    return np.repeat(train.iloc[-1], h), {}
-
-
-def _naive_estacional(train, h):
-    """Repite las últimas 24 horas una y otra vez."""
-    return np.resize(train.values[-PERIODO:], h), {}
 
 
 def _holt_winters(train, h):
@@ -297,33 +280,7 @@ def _prophet(train, h):
     return modelo.predict(futuro)["yhat"].clip(lower=0).values, {}
 
 
-def _rezagos(train, h):
-    """LightGBM con hora, día de la semana y viajes de hace 1, 2, 3 y 24 horas."""
-    import lightgbm as lgb
-    rezagos = (1, 2, 3, 24)
-    base = pd.DataFrame({"hora": train.index.hour, "dia_semana": train.index.dayofweek},
-                        index=train.index)
-    for r in rezagos:
-        base[f"lag_{r}"] = train.shift(r)
-    base = base.dropna()
-    modelo = lgb.LGBMRegressor(num_leaves=8, n_estimators=300, learning_rate=0.1,
-                               min_child_samples=10, random_state=0, verbose=-1)
-    modelo.fit(base, train.loc[base.index])
-    historial = list(train.values)
-    pred = []
-    for t in _indice_futuro(train, h):  # pronóstico recursivo: cada predicción alimenta la siguiente
-        fila = [t.hour, t.dayofweek] + [historial[-r] for r in rezagos]
-        valor = max(0.0, float(modelo.predict(pd.DataFrame([fila], columns=base.columns))[0]))
-        historial.append(valor)
-        pred.append(valor)
-    imp = pd.Series(modelo.feature_importances_ / modelo.feature_importances_.sum(), index=base.columns)
-    return np.array(pred), {"importancias": imp}
-
-
-_FUNCIONES = {"Baseline": _baseline, "Naive estacional": _naive_estacional,
-              "Holt-Winters": _holt_winters, "Prophet": _prophet,
-              "Rezagos (LightGBM)": _rezagos}
-
+_FUNCIONES = {"Holt-Winters": _holt_winters, "Prophet": _prophet}
 
 
 @st.cache_data(show_spinner=False, hash_funcs={pd.Series: lambda s: pd.util.hash_pandas_object(s).values.tobytes()})
@@ -336,14 +293,11 @@ def pronosticar(nombre, train, h):
     ), extra
 
 
-
 def modelo_disponible(nombre):
     """Revisa si la librería del modelo está instalada."""
     try:
         if nombre == "Prophet":
             import prophet  # noqa: F401
-        if nombre == "Rezagos (LightGBM)":
-            import lightgbm  # noqa: F401
         return True
     except Exception:
         return False
@@ -358,8 +312,6 @@ def metricas(real, pred):
 def tabla_comparativa(test, preds):
     filas = {n: metricas(test, p) for n, p in preds.items()}
     t = pd.DataFrame(filas).T
-    if "Baseline" in t.index:
-        t["Mejora_RMSE_vs_Baseline_%"] = (1 - t["RMSE"] / t.loc["Baseline", "RMSE"]) * 100
     return t.sort_values("RMSE").round(2)
 
 
@@ -476,9 +428,8 @@ def pestana_datos(df, serie):
 
 # -------------------------------------------------------------------- EDA ---
 def pestana_eda(df):
-    seccion("🔎 Análisis exploratorio (EDA)", "Estadística descriptiva, distribuciones, patrones y relaciones.")
-    t1, t2, t3, t4, t5 = st.tabs(["Resumen", "Distribuciones", "Patrón por hora y día",
-                                  "Relaciones", "Zonas y pagos"])
+    seccion("🔎 Análisis exploratorio (EDA)", "Estadística descriptiva, distribuciones y patrones por hora y día.")
+    t1, t2, t3 = st.tabs(["Resumen", "Distribuciones", "Patrón por hora y día"])
     numericas = ["distance", "fare", "tip", "tolls", "total", "duracion_min", "velocidad_mph", "passengers"]
 
     with t1:
@@ -491,25 +442,7 @@ def pestana_eda(df):
         st.write("")
         st.markdown("**Estadísticas descriptivas de las variables numéricas**")
         tabla(df[numericas].describe().T.round(2))
-        nota("Las variables de dinero y distancia son <b>asimétricas</b>: muchos viajes cortos y baratos "
-             "y unos pocos muy largos o caros (por ejemplo, al aeropuerto). Por eso la mediana describe "
-             "mejor al viaje típico que el promedio.")
-
     with t2:
-        var = st.selectbox("Variable a explorar", numericas, index=1, key="eda_var")
-        c1, c2 = st.columns(2)
-        with c1:
-            fig = go.Figure(go.Histogram(x=df[var].dropna(), nbinsx=40, marker_color=AMARILLO))
-            fig.update_layout(bargap=0.05)
-            mostrar(estilo(fig, f"Distribución de {var}", 340))
-        with c2:
-            fig = go.Figure(go.Box(x=df[var].dropna(), marker_color=AZUL, name=var, boxpoints="outliers"))
-            mostrar(estilo(fig, f"Diagrama de caja de {var}", 340))
-        q1, q3 = df[var].quantile([0.25, 0.75])
-        iqr = q3 - q1
-        fuera = ((df[var] < q1 - 1.5 * iqr) | (df[var] > q3 + 1.5 * iqr)).mean() * 100
-        nota(f"Con la regla del rango intercuartil (IQR), <b>{fuera:.1f}%</b> de los viajes son valores atípicos en "
-             f"<b>{var}</b>. No se eliminan: son viajes reales, solo extremos.")
         c1, c2 = st.columns(2)
         for col, campo, titulo in [(c1, "color", "Color del taxi"), (c2, "pickup_borough", "Distrito de recogida")]:
             cuenta = df[campo].value_counts()
@@ -553,50 +486,6 @@ def pestana_eda(df):
                        "Velocidad media por hora (mph)", 300))
         nota("En el horario de mayor tráfico la velocidad baja; de madrugada los taxis circulan mucho más rápido.")
 
-    with t4:
-        cols_corr = ["distance", "fare", "tip", "tolls", "total", "duracion_min", "velocidad_mph", "passengers"]
-        corr = df[cols_corr].corr().round(2)
-        fig = go.Figure(go.Heatmap(z=corr.values, x=corr.columns, y=corr.columns, zmin=-1, zmax=1, zmid=0,
-                                   colorscale=[[0, AZUL], [0.5, "#131C2E"], [1, AMARILLO]],
-                                   text=corr.values, texttemplate="%{text}", colorbar=dict(title="r")))
-        fig.update_yaxes(autorange="reversed")
-        fig.update_layout(hovermode="closest")
-        mostrar(estilo(fig, "Matriz de correlación", 460))
-        nota("<b>Distancia, tarifa y total</b> están casi perfectamente relacionadas (correlación muy alta): "
-             "cuanto más lejos, más caro. El número de pasajeros casi no se relaciona con nada.")
-        muestra = df.dropna(subset=["distance", "fare"])
-        fig = go.Figure()
-        for color, c in [("yellow", AMARILLO), ("green", VERDE)]:
-            sub = muestra[muestra["color"] == color]
-            fig.add_trace(go.Scattergl(x=sub["distance"], y=sub["fare"], mode="markers", name=color,
-                                       marker=dict(color=c, size=5, opacity=0.55)))
-        fig.update_layout(hovermode="closest", xaxis_title="Distancia (millas)", yaxis_title="Tarifa (USD)")
-        mostrar(estilo(fig, "Distancia vs. tarifa", 400))
-
-    with t5:
-        c1, c2 = st.columns(2)
-        zonas = df["pickup_zone"].value_counts().head(10).sort_values()
-        with c1:
-            fig = go.Figure(go.Bar(x=zonas.values, y=zonas.index, orientation="h", marker_color=AMARILLO))
-            fig.update_layout(hovermode="closest")
-            mostrar(estilo(fig, "Top 10 zonas de recogida", 400))
-        with c2:
-            prop = df.groupby("payment")["propina_pct"].mean().round(1).sort_values()
-            fig = go.Figure(go.Bar(x=prop.values, y=prop.index, orientation="h", marker_color=AZUL))
-            fig.update_layout(hovermode="closest")
-            mostrar(estilo(fig, "Propina media (%) por método de pago", 400))
-        orden = ["Manhattan", "Queens", "Brooklyn", "Bronx", "Staten Island", "Unknown"]
-        m = pd.crosstab(df["pickup_borough"], df["dropoff_borough"])
-        filas = [o for o in orden if o in m.index]
-        colus = [o for o in orden if o in m.columns]
-        m = m.loc[filas, colus]
-        fig = go.Figure(go.Heatmap(z=m.values, x=m.columns, y=m.index, text=m.values, texttemplate="%{text}",
-                                   colorscale=[[0, "#0F1829"], [1, AMARILLO]], showscale=False))
-        fig.update_yaxes(autorange="reversed")
-        fig.update_layout(hovermode="closest", xaxis_title="Destino", yaxis_title="Origen")
-        mostrar(estilo(fig, "Viajes entre distritos (origen → destino)", 380))
-        nota("<b>Hallazgo:</b> los viajes pagados en efectivo casi no registran propina. Lo más probable es que "
-             "el sistema solo capture las propinas pagadas con tarjeta, no que los clientes no den propina.", "alerta")
 
 
 # ------------------------------------------- DESCOMPOSICIÓN / ESTACIONARIEDAD
@@ -634,19 +523,10 @@ def barras_acf(valores, banda, titulo, alto=330, lag_inicio=0):
 def pestana_descomposicion(serie):
     seccion("📈 Descomposición, estacionariedad y residuos",
             "Separa la serie en tendencia + estacionalidad + residuo y comprueba si es estable en el tiempo.")
-    c1, c2, c3 = st.columns([1, 1, 2])
-    modelo = c1.selectbox("Modelo de descomposición", ["additive", "multiplicative"],
-                          help="El multiplicativo no funciona si hay horas con 0 viajes.")
-    periodo = c2.selectbox("Periodo estacional (horas)", [24, 12, 48, 168], index=0,
-                           help="24 = el patrón se repite cada día.")
+    modelo, periodo = "additive", PERIODO   # fijos: modelo aditivo y patrón de 24 horas
+    st.caption("Modelo aditivo (serie = tendencia + estacionalidad + residuo) · periodo estacional de 24 horas (un día).")
     sub1, sub2, sub3 = st.tabs(["1 · Descomposición", "2 · Estacionariedad (ADF y KPSS)", "3 · Residuos"])
-
-    try:
-        res = seasonal_decompose(serie, model=modelo, period=periodo)
-    except ValueError as e:
-        st.error("El modelo multiplicativo no admite horas con 0 viajes. Use el modelo aditivo.")
-        st.caption(str(e))
-        return
+    res = seasonal_decompose(serie, model=modelo, period=periodo)
 
     with sub1:
         mostrar(figura_descomposicion(res, modelo))
@@ -766,7 +646,7 @@ def pestana_modelos(serie, frac):
     faltan = [m for m in MODELOS if m not in disponibles]
     if faltan:
         st.warning(f"No se pudo importar: {', '.join(faltan)}. Instálelo con "
-                   "`pip install prophet lightgbm` y reinicie el dashboard.")
+                   "`pip install prophet` y reinicie el dashboard.")
     elegidos = st.multiselect("Modelos a ejecutar", disponibles, default=disponibles)
     n = int(len(serie) * frac)
     st.caption(f"División temporal {frac:.0%} / {1 - frac:.0%}: entrenamiento = {n} h, prueba = {len(serie) - n} h "
@@ -783,11 +663,16 @@ def pestana_modelos(serie, frac):
     m1, m2 = st.tabs(["Comparación", "Residuos y detalle"])
     with m1:
         mejor = comp.index[0]
+        if len(comp) > 1:
+            otro = comp.index[1]
+            cuarta = ("Ventaja en RMSE", f"{comp.loc[otro, 'RMSE'] - comp.loc[mejor, 'RMSE']:.2f}",
+                      f"menos error que {otro}")
+        else:
+            cuarta = ("Modelos ejecutados", "1", "ejecute los dos para comparar")
         fila_kpis([("Mejor modelo", mejor, "menor RMSE en la prueba"),
                    ("MAE del mejor", f"{comp.loc[mejor, 'MAE']:.2f}", "viajes por hora de error promedio"),
                    ("RMSE del mejor", f"{comp.loc[mejor, 'RMSE']:.2f}", "castiga más los errores grandes"),
-                   ("Mejora vs Baseline", f"{comp.loc[mejor].get('Mejora_RMSE_vs_Baseline_%', 0):.0f}%",
-                    "reducción del RMSE")])
+                   cuarta])
         st.write("")
         c1, c2 = st.columns([3, 2])
         with c1:
@@ -797,8 +682,7 @@ def pestana_modelos(serie, frac):
             fig.add_trace(go.Scatter(x=hist.index, y=hist.values, name="Real", line=dict(color="#FFFFFF", width=2)))
             for nombre in ver:
                 fig.add_trace(go.Scatter(x=preds[nombre].index, y=preds[nombre].values, name=nombre,
-                                         line=dict(color=COLOR_MODELO[nombre], width=2.2,
-                                                   dash="dot" if nombre == "Baseline" else "solid")))
+                                         line=dict(color=COLOR_MODELO[nombre], width=2.2)))
             fig.add_shape(type="line", x0=test.index[0], x1=test.index[0], y0=0, y1=1, yref="paper",
                           line=dict(color=GRIS, dash="dash"))
             fig.add_annotation(x=test.index[0], y=1, yref="paper", text="inicio de la prueba",
@@ -843,13 +727,6 @@ def pestana_modelos(serie, frac):
             fig = go.Figure(go.Histogram(x=r.values, nbinsx=25, marker_color=COLOR_MODELO[elegido]))
             fig.update_layout(bargap=0.05)
             mostrar(estilo(fig, "Distribución de los residuos", 320))
-        if "Rezagos (LightGBM)" in extras and "importancias" in extras["Rezagos (LightGBM)"]:
-            imp = extras["Rezagos (LightGBM)"]["importancias"].sort_values()
-            fig = go.Figure(go.Bar(x=imp.values * 100, y=imp.index, orientation="h", marker_color=VERDE))
-            fig.update_layout(hovermode="closest", xaxis_title="Importancia (%)")
-            mostrar(estilo(fig, "¿En qué se fija el modelo con rezagos (LightGBM)?", 300))
-            nota("El modelo se apoya sobre todo en la <b>hora del día</b> y en lo ocurrido hace pocas horas y hace 24 horas, "
-                 "lo que coincide con el patrón diario que mostró la ACF.")
         nota("<b>Ljung-Box con p > 0.05</b> significa que los residuos son ruido blanco (el modelo ya capturó el patrón). "
              "Si el p-valor es casi 0, todavía queda un patrón sin aprovechar.")
 
@@ -935,18 +812,24 @@ def pestana_escenarios(serie, frac):
 def pestana_conclusiones(serie, frac):
     seccion("💡 Hallazgos y conclusiones")
     res = resultados_actuales(serie, frac)
-    comp = tabla_comparativa(res["test"], res["preds"]) if res else None
-    if comp is not None:
+    if res is not None:
+        comp = tabla_comparativa(res["test"], res["preds"])
         mejor = comp.index[0]
-        base_mae = comp.loc["Baseline", "MAE"] if "Baseline" in comp.index else None
-        extra = f" (MAE {comp.loc[mejor, 'MAE']:.2f}" + (
-            f", {(1 - comp.loc[mejor, 'MAE'] / base_mae) * 100:.0f}% menos error que el Baseline)" if base_mae else ")")
-        resultado_modelo = f"El mejor modelo en la prueba fue <b>{mejor}</b>{extra}."
+        resultado_modelo = f"El mejor modelo en la prueba fue <b>{mejor}</b> (MAE {comp.loc[mejor, 'MAE']:.2f}"
+        if len(comp) > 1:
+            otro = comp.index[1]
+            resultado_modelo += f", frente a {comp.loc[otro, 'MAE']:.2f} de {otro})."
+        else:
+            resultado_modelo += ")."
+        rr = resumen_residuos(res["test"], res["preds"])
+        detalle = "; ".join(f"{n}: {rr.loc[n, 'Conclusión']}" for n in rr.index)
+        residuos_txt = f"Según Ljung-Box, los residuos de cada modelo son → {detalle}."
     else:
         resultado_modelo = "Ejecute los modelos en la pestaña 🤖 para ver aquí el mejor resultado."
+        residuos_txt = "Ejecute los modelos para ver el análisis de residuos de cada uno."
     c1, c2 = st.columns(2)
     with c1:
-        st.markdown(f"""<div class="card"><h4>📌 Sobre los datos y la serie</h4>
+        st.markdown("""<div class="card"><h4>📌 Sobre los datos y la serie</h4>
         <ul>
         <li>La demanda tiene un <b>ciclo diario muy marcado</b>: mínimo de madrugada y máximo en la tarde-noche.</li>
         <li>No hay tendencia sostenida durante el mes analizado.</li>
@@ -958,8 +841,8 @@ def pestana_conclusiones(serie, frac):
         st.markdown(f"""<div class="card"><h4>🤖 Sobre los modelos</h4>
         <ul>
         <li>{resultado_modelo}</li>
-        <li>Los modelos que aprovechan la estacionalidad (Holt-Winters, Prophet, LightGBM) superan claramente al Baseline.</li>
-        <li>Prophet y el modelo con rezagos dejan residuos sin patrón; los más simples todavía dejan estructura sin explicar.</li>
+        <li>Holt-Winters y Prophet aprovechan la estacionalidad diaria; Prophet además distingue entre días de semana y fines de semana.</li>
+        <li>{residuos_txt}</li>
         <li>Ningún modelo anticipa bien los picos extremos de una sola hora.</li>
         </ul></div>""", unsafe_allow_html=True)
     st.markdown("""<div class="card"><h4>🚕 Recomendaciones de negocio</h4>
