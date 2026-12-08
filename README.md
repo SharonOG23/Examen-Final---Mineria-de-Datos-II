@@ -43,15 +43,6 @@ Dataset asignado al **Grupo #1** en el enunciado del examen:
 |---------|---------|------|
 | `ST_taxis.csv` | CSV | Análisis de series de tiempo y predicción |
 
-| Característica | Detalle |
-|----------------|---------|
-| Descripción | _Completar: descripción del origen y contenido del dataset de taxis_ |
-| Registros | _Completar_ |
-| Periodo | _Completar (fecha inicial – fecha final)_ |
-| Frecuencia original | _Completar (por hora, diaria, etc.)_ |
-| Variables | _Completar (columnas del CSV)_ |
-| Variable objetivo de la serie | _Completar (por ejemplo: número de viajes, ingresos, etc.)_ |
-
 ---
 
 ## 🧭 Metodología CRISP-DM
@@ -60,10 +51,6 @@ Dataset asignado al **Grupo #1** en el enunciado del examen:
 |------|-------------|-------------|
 | 1. Comprensión del negocio | Problema, objetivos de negocio y de minería, criterios de éxito y restricciones | Informe Word · `docs/` |
 | 2. Comprensión de los datos | Descripción, calidad inicial, exploración y hallazgos | Informe HTML · `notebooks/` |
-| 3. Preparación de los datos | Limpieza, tratamiento de faltantes y atípicos, remuestreo y transformación de la serie | `pipeline/limpieza_datos.py` |
-| 4. Modelado | Descomposición, pruebas de estacionariedad y modelos de forecasting | `series_tiempo/` |
-| 5. Evaluación | Métricas de error, validación temporal y comparación de modelos | `series_tiempo/evaluacion.py` |
-| 6. Despliegue / Conclusiones | Pronósticos, escenarios futuros y discusión de los hallazgos de negocio | Informe HTML y Word |
 
 ---
 
@@ -90,10 +77,10 @@ Cada etapa del flujo de trabajo es una clase independiente, de modo que el pipel
 | Componente | Técnica |
 |------------|---------|
 | **Exploración temporal** | Gráficos de la serie por hora, día, semana y mes; detección de picos, caídas y valores atípicos. |
-| **Descomposición** | Descomposición clásica / STL en tendencia, estacionalidad y residuo (modelo aditivo o multiplicativo). |
+| **Descomposición** | Descomposición clásica / STL en tendencia, estacionalidad y residuo (modelo aditivo). |
 | **Estacionariedad** | Pruebas ADF y KPSS, diferenciación y análisis de autocorrelación (ACF / PACF). |
-| **Forecasting** | ARIMA / SARIMA, Suavizamiento Exponencial (Holt-Winters) y modelo base (naive) para comparar. |
-| **Evaluación** | División temporal entrenamiento/prueba, métricas MAE, RMSE y MAPE, análisis de residuos. |
+| **Forecasting** | Prophet y Holt-Winters. |
+| **Evaluación** | División temporal entrenamiento/prueba, métricas MAE, RMSE y MAPE. |
 | **Escenarios futuros** | Proyección de tendencias y estacionalidades con intervalos de confianza y escenarios (optimista, base y pesimista). |
 
 ---
@@ -147,15 +134,15 @@ Examen_Final_MineriaDeDatosII/
 
 ## 🤝 Equipo (Grupo #1)
 
-| Integrante | Cédula |
-|------------|--------|
-| **Johel Josue Barquero Carvajal** (expositor) |
+| Integrante | 
+|------------|
+| Johel Josue Barquero Carvajal|
 | Fabián Brenes Loria |
 | Edward Steven Vindas Rivera |
 | Marisol Víquez Rivera |
 | Sharon Valeria Obando Gómez |
 
-**Profesor:** Ronald Córdoba Vega
+**Profesor:** Ronald Córdoba Vega  
 **Curso:** Minería de Datos II (BD-162) · IIIC-2026
 
 ---
