@@ -508,11 +508,11 @@ def barras_acf(valores, banda, titulo, alto=330, lag_inicio=0):
 
 
 def pestana_descomposicion(serie):
-    seccion("📈 Descomposición, estacionariedad y residuos",
+    seccion("📈 Descomposición y estacionariedad",
             "Separa la serie en tendencia + estacionalidad + residuo y comprueba si es estable en el tiempo.")
     modelo, periodo = "additive", PERIODO   # fijos: modelo aditivo y patrón de 24 horas
     st.caption("Modelo aditivo (serie = tendencia + estacionalidad + residuo) · periodo estacional de 24 horas (un día).")
-    sub1, sub2, sub3 = st.tabs(["1 · Descomposición", "2 · Estacionariedad (ADF y KPSS)", "3 · Residuos"])
+    sub1, sub2 = st.tabs(["1 · Descomposición", "2 · Estacionariedad (ADF y KPSS)"])
     res = seasonal_decompose(serie, model=modelo, period=periodo)
 
     with sub1:
@@ -549,23 +549,6 @@ def pestana_descomposicion(serie):
                  "Ojo: eso no significa que no haya patrón; el ciclo diario sigue existiendo.", "ok")
         else:
             nota("Las pruebas indican que la serie <b>no es estacionaria</b>: habría que diferenciarla antes de modelar.", "alerta")
-
-    with sub3:
-        resid = res.resid.dropna()
-        lb = float(acorr_ljungbox(resid, lags=[periodo], return_df=True)["lb_pvalue"].iloc[0])
-        fila_kpis([("Promedio", f"{resid.mean():.4f}", "ideal: cerca de 0"),
-                   ("Ljung-Box p", f"{lb:.4f}", "ruido blanco" if lb > 0.05 else "queda patrón")])
-        st.write("")
-        fig = go.Figure(go.Scatter(x=resid.index, y=resid, mode="lines", line=dict(color=MORADO, width=1.2)))
-        fig.add_hline(y=0, line_dash="dash", line_color=ROJO)
-        mostrar(estilo(fig, "Residuos en el tiempo", 330))
-        if lb > 0.05:
-            nota("Los residuos parecen <b>ruido puro</b>: la descomposición explicó bien la serie.", "ok")
-        else:
-            nota("La descomposición explica bien el ciclo diario, pero <b>queda un patrón pequeño</b> sin explicar "
-                 "(Ljung-Box con p casi 0). Una posible causa es que el comportamiento cambia entre días de semana "
-                 "y fines de semana. Por eso en el modelado se usan modelos con estacionalidad semanal "
-                 "(Prophet por tipo de día).", "alerta")
 
 
 # ------------------------------------------------------------- ACF / PACF ---
@@ -669,9 +652,10 @@ def pestana_modelos(serie, frac):
             fig.update_layout(hovermode="closest")
             mostrar(estilo(fig, "Error promedio (MAE): menor es mejor", 420))
         tabla(comp.style.format("{:.2f}").background_gradient(subset=["RMSE"], cmap="YlOrBr_r"))
-        nota("<b>MAE:</b> error promedio en viajes por hora, fácil de interpretar. <b>RMSE:</b> castiga más los errores grandes. "
-             "<b>WAPE:</b> error total como porcentaje de los viajes reales. En todos, <b>menor es mejor</b>. "
-             "No se usa MAPE porque hay horas con 0 viajes y el porcentaje no estaría definido.")
+        nota("<b>MAE:</b> error promedio típico. "  
+        "     <b>RMSE:</b> castiga más los errores grandes. "  
+             "<b>WAPE:</b> error total expresado en porcentaje.</b>. "
+            )
 
 
 
